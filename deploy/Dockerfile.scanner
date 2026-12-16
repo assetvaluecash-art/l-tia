@@ -1,0 +1,29 @@
+# The TIA Code Scanner image (docs/plans/CARDS-AND-PR-TESTING-PLAN.md phase 7): the extractor and git only. No server, no database,
+# no web interface. It runs in the customer's own pipeline, reads the checkout it is given and sends only cards to TIA.
+#   docker build -f deploy/Dockerfile.scanner -t tia-code-scanner:<version> .
+#   docker run --rm -v "$PWD:/src:ro" -e TIA_URL -e TIA_SCANNER_TOKEN -e TIA_CARD_KEY tia-code-scanner:<version> \
+#       pr --repo orders --path /src --base origin/main --pr 12
+
+FROM python:3.11-slim-bookworm AS build
+WORKDIR /src
+COPY pyproject.toml README.md ./
+COPY tia ./tia
+RUN python -m pip install --no-cache-dir --upgrade pip build \
+ && python -m build --wheel --outdir /dist .
+
+FROM python:3.11-slim-bookworm
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 tia \
+ && useradd --system --uid 10001 --gid tia --home-dir /home/tia --create-home --shell /usr/sbin/nologin tia \
+ && git config --system --add safe.directory '*'
+COPY --from=build /dist/*.whl /tmp/
+# the core package only: no [api] extra (no web server), no database driver is used
+RUN python -m pip install --no-cache-dir --upgrade pip "setuptools>=84.1" \
+ && python -m pip install --no-cache-dir "$(ls /tmp/*.whl)" && rm -f /tmp/*.whl
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/tia
+USER 10001:10001
+WORKDIR /src
+ENTRYPOINT ["python", "-m", "tia.scan"]
+CMD ["--help"]

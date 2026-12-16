@@ -1,0 +1,49 @@
+# Every secret is read from a Kubernetes Secret you create (see deploy/README.md); the chart never contains one.
+image:
+  repository: registry.example.com/tia
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+publicUrl: https://tia.example.com          # TIA_PUBLIC_URL: sign-in redirects and links in PR comments
+defaultTenantId: ""                          # TIA_TENANT_ID (required)
+
+existingSecret: tia-secrets                  # keys: app-dsn, worker-dsn, admin-dsn, app-password, worker-password, audit-key, master-key, metrics-token
+                                             # optional keys: github-webhook-secret, github-app-private-key, ado-hook-password, ado-token,
+                                             # neo4j-password (with graphStore.neo4jUri)
+extraEnv: {}                                 # any other TIA_* setting, e.g. TIA_GITHUB_APP_ID, TIA_ADO_HOOK_USERNAME
+
+# The graph store (docs/plans/RETRIEVER-PLAN.md decision D3, docs/NEO4J-SIZING.md): Aura Professional for cloud installations, Neo4j
+# Enterprise self-hosted for air-gapped ones; Aura Free only for demos (about 200,000 nodes). The password is the secret's key
+# neo4j-password. Empty neo4jUri: no graph store, answers come from the in-memory engine.
+graphStore:
+  neo4jUri: ""                               # neo4j+s://<id>.databases.neo4j.io (Aura) or neo4j://neo4j.internal:7687 (self-hosted)
+  neo4jUser: neo4j
+  neo4jDatabase: ""                          # empty: the server's default database
+  backend: neo4j                             # TIA_GRAPH_BACKEND: neo4j | shadow | postgres
+
+api:
+  replicas: 2
+  resources: {requests: {cpu: 250m, memory: 384Mi}, limits: {cpu: "2", memory: 1Gi}}
+worker:
+  replicas: 4
+  resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "2", memory: 2Gi}}
+  scanDirSizeLimit: 20Gi                     # each scan's temporary workspace (emptyDir: never backed up, gone with the pod)
+
+workspace:
+  size: 10Gi                                 # upload staging only: TIA keeps no repository code (docs/CARD-FORMAT.md)
+  storageClass: ""
+  accessMode: ReadWriteMany                  # shared by the API and the workers
+
+ingress:
+  enabled: false
+  className: ""
+  host: tia.example.com
+  tlsSecret: tia-tls
+  annotations: {}                            # gateway rate limits go here (TIA also limits per replica: tia/ratelimit.py)
+
+networkPolicy:
+  enabled: true
+  databaseCidr: 10.0.0.0/8                   # where PostgreSQL lives
+
+podDisruptionBudget:
+  minAvailable: 1

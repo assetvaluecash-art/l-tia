@@ -1,0 +1,18 @@
+# TIA Code Scanner in Azure Pipelines: the code is read inside this pipeline; only cards are sent to TIA.
+# Variables (secret): TIA_URL, TIA_SCANNER_TOKEN (roles scanner and viewer), TIA_CARD_KEY.
+trigger: [main]
+pr: [main]
+pool: {vmImage: ubuntu-latest}
+steps:
+  - checkout: self
+    fetchDepth: 0                              # the merge-base must be in the checkout
+  - script: |
+      if [ "$(Build.Reason)" = "PullRequest" ]; then
+        docker run --rm -v "$PWD:/src:ro" -e TIA_URL -e TIA_SCANNER_TOKEN -e TIA_CARD_KEY tia-code-scanner:latest \
+          pr --repo $(Build.Repository.Name) --path /src --base origin/$(System.PullRequest.TargetBranchName) \
+          --pr $(System.PullRequest.PullRequestId) --wait
+      else
+        docker run --rm -v "$PWD:/src:ro" -e TIA_URL -e TIA_SCANNER_TOKEN -e TIA_CARD_KEY tia-code-scanner:latest push --repo $(Build.Repository.Name) --path /src
+      fi
+    displayName: TIA Code Scanner
+    env: {TIA_URL: $(TIA_URL), TIA_SCANNER_TOKEN: $(TIA_SCANNER_TOKEN), TIA_CARD_KEY: $(TIA_CARD_KEY)}

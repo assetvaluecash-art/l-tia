@@ -1,0 +1,26 @@
+# TIA Code Scanner in GitHub Actions: the code is read inside this workflow; only cards are sent to TIA.
+# Secrets: TIA_URL, TIA_SCANNER_TOKEN (a TIA service token with the roles scanner and viewer), TIA_CARD_KEY (your fingerprint key).
+name: tia-code-scanner
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, pull-requests: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}                 # the merge-base must be in the checkout
+      - name: Push to main
+        if: github.event_name == 'push'
+        run: docker run --rm -v "$PWD:/src:ro" -e TIA_URL -e TIA_SCANNER_TOKEN -e TIA_CARD_KEY tia-code-scanner:latest push --repo ${{ github.event.repository.name }} --path /src
+        env: {TIA_URL: "${{ secrets.TIA_URL }}", TIA_SCANNER_TOKEN: "${{ secrets.TIA_SCANNER_TOKEN }}", TIA_CARD_KEY: "${{ secrets.TIA_CARD_KEY }}"}
+      - name: Pull request
+        if: github.event_name == 'pull_request'
+        run: >
+          docker run --rm -v "$PWD:/src:ro" -e TIA_URL -e TIA_SCANNER_TOKEN -e TIA_CARD_KEY -e GITHUB_TOKEN tia-code-scanner:latest
+          pr --repo ${{ github.event.repository.name }} --path /src --head ${{ github.event.pull_request.head.sha }}
+          --base origin/${{ github.base_ref }} --pr ${{ github.event.number }} --wait --github-repo ${{ github.repository }}
+        env: {TIA_URL: "${{ secrets.TIA_URL }}", TIA_SCANNER_TOKEN: "${{ secrets.TIA_SCANNER_TOKEN }}", TIA_CARD_KEY: "${{ secrets.TIA_CARD_KEY }}",
+              GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}

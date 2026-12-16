@@ -1,0 +1,135 @@
+# TIA on one machine: PostgreSQL, the schema migration (runs once), the API server and a worker.
+#   mkdir -p secrets && openssl rand -base64 32 > secrets/app_password ... (see deploy/README.md)
+#   docker compose -f deploy/docker-compose.yml up -d
+# Status: built and run on Docker Desktop 29.9 (2026-11-06): migration, server, worker, tenant creation, an analysis, upgrade re-run, backup/restore.
+# The database is reachable only on the internal 'backend' network (no host port, no outbound route), so TIA_ALLOW_INSECURE_DB is set for
+# that hop; a database on another machine must use TLS (sslmode=verify-full) instead.
+name: tia
+
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: tia_owner
+      POSTGRES_DB: tia
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+    secrets: [db_owner_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tia_owner -d tia"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    image: ${TIA_IMAGE:-tia:latest}
+    command: ["tia.migrate"]
+    environment:
+      TIA_ADMIN_DATABASE_URL_FILE: /run/secrets/admin_dsn
+      TIA_APP_PASSWORD_FILE: /run/secrets/app_password
+      TIA_WORKER_PASSWORD_FILE: /run/secrets/worker_password
+      TIA_ALLOW_INSECURE_DB: "true"            # the database is on the internal backend network only (see the header)
+      TIA_BACKUP_KEY_FILE: /run/secrets/backup_key
+    secrets: [admin_dsn, app_password, worker_password, backup_key]
+    networks: [backend]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  # the graph store (decision D3): Neo4j Community for a single-organisation installation; for several organisations or an air-gapped bank
+  # use Neo4j Enterprise (or Aura Professional) and point NEO4J_URI at it instead
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH_FILE: /run/secrets/neo4j_auth
+      NEO4J_server_memory_heap_max__size: ${TIA_NEO4J_HEAP:-2G}
+      NEO4J_dbms_memory_transaction_total_max: ${TIA_NEO4J_TX_MEMORY:-1500m}
+    secrets: [neo4j_auth]
+    networks: [backend]
+    volumes: [neo4jdata:/data]
+    restart: unless-stopped
+
+  api:
+    image: ${TIA_IMAGE:-tia:latest}
+    command: ["tia.server"]
+    environment:
+      TIA_DATABASE_URL_FILE: /run/secrets/app_dsn
+      TIA_TENANT_ID: ${TIA_TENANT_ID:?set the default tenant id (python -m tia.tenants create ...)}
+      TIA_PUBLIC_URL: ${TIA_PUBLIC_URL:?set the address users reach TIA at}
+      TIA_AUTH_REQUIRED: "true"
+      TIA_AUDIT_KEY_FILE: /run/secrets/audit_key
+      TIA_MASTER_KEY_FILE: /run/secrets/master_key
+      TIA_METRICS_TOKEN_FILE: /run/secrets/metrics_token
+      TIA_HSTS: "true"
+      TIA_ALLOW_INSECURE_DB: "true"
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD_FILE: /run/secrets/neo4j_password
+      TIA_GRAPH_BACKEND: ${TIA_GRAPH_BACKEND:-neo4j}
+    secrets: [app_dsn, audit_key, master_key, metrics_token, neo4j_password]
+    networks: [backend, frontend]
+    volumes: [repos:/var/lib/tia/repos]
+    ports: ["127.0.0.1:8080:8080"]          # put a TLS-terminating reverse proxy in front (TIA rate-limits too: tia/ratelimit.py)
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  worker:
+    image: ${TIA_IMAGE:-tia:latest}
+    command: ["tia.worker"]
+    environment:
+      TIA_WORKER_DATABASE_URL_FILE: /run/secrets/worker_dsn
+      TIA_AUDIT_KEY_FILE: /run/secrets/audit_key
+      TIA_MASTER_KEY_FILE: /run/secrets/master_key
+      TIA_WORKER_METRICS_PORT: "9090"
+      TIA_WORKER_METRICS_HOST: "0.0.0.0"
+      TIA_METRICS_TOKEN_FILE: /run/secrets/metrics_token
+      TIA_ALLOW_INSECURE_DB: "true"
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD_FILE: /run/secrets/neo4j_password
+      TIA_GRAPH_BACKEND: ${TIA_GRAPH_BACKEND:-neo4j}
+    secrets: [worker_dsn, audit_key, master_key, metrics_token, neo4j_password]
+    networks: [backend, frontend]            # frontend: outbound for git fetches
+    volumes: [repos:/var/lib/tia/repos]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:9090/healthz', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+networks:
+  backend: {internal: true}
+  frontend: {}
+
+volumes:
+  pgdata: {}
+  neo4jdata: {}
+  repos: {}
+
+secrets:
+  db_owner_password: {file: ./secrets/db_owner_password}
+  admin_dsn: {file: ./secrets/admin_dsn}
+  app_password: {file: ./secrets/app_password}
+  worker_password: {file: ./secrets/worker_password}
+  app_dsn: {file: ./secrets/app_dsn}
+  worker_dsn: {file: ./secrets/worker_dsn}
+  audit_key: {file: ./secrets/audit_key}
+  neo4j_password: {file: ./secrets/neo4j_password}
+  neo4j_auth: {file: ./secrets/neo4j_auth}
+  master_key: {file: ./secrets/master_key}
+  metrics_token: {file: ./secrets/metrics_token}
+  backup_key: {file: ./secrets/backup_key}

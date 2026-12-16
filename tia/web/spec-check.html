@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TIA · OpenAPI check</title>
+<style>
+body{font:13px system-ui,sans-serif;margin:0;display:grid;grid-template-rows:auto 1fr;height:100vh;color:#222}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:8px 12px;border-bottom:1px solid #ddd;background:#f5f7fa}
+header label{display:block;font-size:11px;color:#555}header select{max-width:420px}
+button{padding:5px 10px;border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:4px;cursor:pointer}button.sec{background:#fff;color:#1a73e8}
+button:disabled{opacity:.5;cursor:default}
+main{display:grid;grid-template-columns:340px 1fr 400px;min-height:0}
+aside,#side{overflow:auto;padding:10px;background:#fafafa;border-right:1px solid #ddd}#side{border-left:1px solid #ddd;border-right:0}
+h2{font-size:15px;margin:4px 0 6px}h3{font-size:13px;margin:12px 0 4px}#cy{width:100%;height:100%}.mut{color:#666}
+.ep{padding:4px 6px;border-radius:4px;cursor:pointer;margin:1px 0;border-left:4px solid #ccc}.ep:hover{background:#eee}.ep.sel{background:#e8f0fe}
+.v-match{border-left-color:#188038}.v-differs{border-left-color:#c5221f}.v-spec{border-left-color:#e8710a}.v-code{border-left-color:#999}
+.ep.changed{box-shadow:inset 0 0 0 2px #f9ab00}
+.pill{display:inline-block;padding:0 6px;border-radius:8px;font-size:11px;background:#eee;margin-left:4px}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #eee;padding:3px;text-align:left;vertical-align:top}
+code{font-size:11px}#msg{font-size:12px}.d-UNDOCUMENTED{color:#c5221f}.d-NOT-IN-CODE{color:#b06000}.d-UNVERIFIED{color:#666}
+</style><script src="/vendor/cytoscape.min.js"></script></head><body>
+<header>
+  <div><a href="/" class="mut">&larr; TIA</a><h2 style="margin:2px 0 0">OpenAPI check <span class="mut" style="font-size:13px;font-weight:normal">(Swagger / OpenAPI, YAML or JSON)</span></h2></div>
+  <div><label for="repo">Repository</label><select id="repo"></select></div>
+  <div><label for="spec">OpenAPI document</label><select id="spec"><option value="">(the largest one)</option></select></div>
+  <div><label for="filt">Show</label><select id="filt"><option value="">every endpoint</option><option value="differs">differs from the code</option>
+    <option value="spec only">spec only (no handler)</option><option value="not in spec">code only (not in the spec)</option><option value="match">match</option></select></div>
+  <div><label><input type="checkbox" id="codeonly" checked> include code endpoints the spec misses</label>
+    <label><input type="checkbox" id="live"> live: re-check every 30 s</label></div>
+  <div><button id="run">Run OpenAPI check</button> <button class="sec" id="sync" title="Fetch the branch from the repository host, rescan, then check again">Sync from repository &amp; re-check</button></div>
+  <div id="msg" class="mut" aria-live="polite"></div>
+</header>
+<main>
+  <aside><div id="sum" class="mut">Pick a repository and press Run OpenAPI check.</div>
+    <p class="mut" style="font-size:11px"><span class="pill" style="background:#d6f0dd">match</span> code and spec agree
+      <span class="pill" style="background:#fbd3d0">differs</span> drift found <span class="pill" style="background:#fde3cc">spec only</span> no handler
+      <span class="pill">code only</span> not in the spec; <span class="pill" style="box-shadow:inset 0 0 0 2px #f9ab00">changed</span> since the previous check</p>
+    <div id="list"></div></aside>
+  <div id="cy"></div>
+  <div id="side"><h2>Details</h2><div id="det">Pick an endpoint on the left, or click a node.</div></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let CSRF = null, D = null, PREV = null, SEL = null, timer = null, busy = false;
+async function api(path, init) {
+  init = init || {};
+  const h = {...(init.headers || {})};
+  if (CSRF && init.method && init.method !== "GET") h["X-TIA-CSRF"] = CSRF;
+  const r = await fetch(path, {...init, headers: h, credentials: "same-origin"});
+  const t = await r.text(); let j; try { j = JSON.parse(t) } catch { j = t }
+  if (r.status === 401) throw new Error("Sign in to TIA first (open / in this browser).");
+  if (!r.ok) throw new Error((j && (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail))) || r.statusText);
+  return j;
+}
+const msg = (t, err) => { $("msg").textContent = t; $("msg").style.color = err ? "#c5221f" : ""; };
+
+async function init() {
+  try { const me = await (await fetch("/auth/me", {credentials: "same-origin"})).json(); CSRF = me.csrf; } catch (_) {}
+  const q = new URLSearchParams(location.search);
+  try {
+    const rs = await api("/api/v1/repositories");
+    const list = (rs.repositories || rs).filter(r => r.name);
+    $("repo").innerHTML = list.map(r => `<option>${esc(r.name)}</option>`).join("");
+    if (q.get("repo")) $("repo").value = q.get("repo");
+  } catch (e) { return msg(e.message, true); }
+  if (q.get("spec")) $("spec").innerHTML = `<option value="${esc(q.get("spec"))}">${esc(q.get("spec"))}</option>`;
+  run();
+}
+
+async function run(keepSel) {
+  if (busy) return; busy = true; $("run").disabled = true;
+  const repo = $("repo").value, spec = $("spec").value;
+  msg("Checking " + repo + " …");
+  const t0 = performance.now();
+  try {
+    const p = new URLSearchParams({repo, include_code_only: $("codeonly").checked});
+    if (spec) p.set("spec", spec);
+    const out = await api("/api/v1/spec-check?" + p);
+    PREV = D && D.repository === out.repository && D.spec === out.spec ? D : null;
+    D = out;
+    $("spec").innerHTML = (D.spec_files || []).map(f => `<option value="${esc(f.file)}">${esc(f.file.split("/").slice(-3).join("/"))} (${f.operations})</option>`).join("")
+      || `<option value="">no OpenAPI document found</option>`;
+    if (D.spec) $("spec").value = D.spec;
+    history.replaceState(null, "", "?" + new URLSearchParams({repo, ...(D.spec ? {spec: D.spec} : {})}));
+    render(keepSel);
+    msg(`Checked at ${new Date().toLocaleTimeString()} in ${Math.round(performance.now() - t0)} ms · commit ${esc((D.commit || "").slice(0, 7))}` +
+        (PREV && PREV.commit !== D.commit ? ` (was ${PREV.commit.slice(0, 7)}: new commit)` : ""));
+  } catch (e) { msg(e.message, true); }
+  busy = false; $("run").disabled = false;
+}
+
+const sig = e => JSON.stringify([e.verdict, e.errors.map(x => [x.status, x.source]), e.drift.map(d => d.rule + d.item), e.request_fields, e.response_fields]);
+const vcls = v => v === "match" ? "v-match" : v === "differs" ? "v-differs" : v === "spec only" ? "v-spec" : "v-code";
+function render(keepSel) {
+  const s = D.summary;
+  $("sum").innerHTML = `<b>${esc(D.repository)}</b> · ${esc(D.branch || "")} <code>${esc((D.commit || "").slice(0, 7))}</code><br>
+    ${esc((D.spec || "no document").split("/").pop())}: ${s.operations} operations<br>
+    code + spec ${s["code + spec"]} · spec only ${s["spec only"]} · code only ${s["code only"]}<br>
+    <b style="color:#188038">${s.match} match</b> · <b style="color:#c5221f">${s.differs} differ</b> · ${s.drift} drift item(s)`;
+  const was = PREV ? Object.fromEntries(PREV.endpoints.map(e => [e.id, sig(e)])) : null;
+  const f = $("filt").value;
+  $("list").innerHTML = D.endpoints.map((e, i) => (!f || e.verdict === f) ? `<div class="ep ${vcls(e.verdict)}${was && was[e.id] !== sig(e) ? " changed" : ""}" data-i="${i}">
+    <b>${esc(e.method)} ${esc(e.path)}</b><span class="pill">${esc(e.verdict)}</span><div class="mut">${esc(e.summary || "")}</div>
+    <div class="mut">${e.nodes.length} nodes${e.drift.length ? ` · ${e.drift.length} drift` : ""}</div></div>` : "").join("") || "<p class='mut'>Nothing to show.</p>";
+  document.querySelectorAll(".ep").forEach(x => x.onclick = () => showEndpoint(+x.dataset.i));
+  const i = keepSel && SEL ? D.endpoints.findIndex(e => e.id === SEL) : -1;
+  showEndpoint(i >= 0 ? i : D.endpoints.findIndex(e => !f || e.verdict === f));
+}
+
+const COLOR = {endpoint: "#1a73e8", doc: "#e8710a", error: "#c5221f", request: "#188038", response: "#188038", field: "#9aa0a6", schema: "#9334e6", function: "#5f6368", example: "#f9ab00", test: "#00897b"};
+const cy = cytoscape({container: $("cy"), wheelSensitivity: 0.2, style: [
+  {selector: "node", style: {label: "data(label)", "font-size": 10, "text-valign": "bottom", "text-wrap": "wrap", "text-max-width": 140, width: 16, height: 16, "background-color": e => COLOR[e.data("type")] || "#999"}},
+  {selector: "node[type='endpoint']", style: {shape: "diamond", width: 34, height: 34, "font-size": 12, "font-weight": "bold"}},
+  {selector: "node[type='field']", style: {width: 9, height: 9, "font-size": 8}},
+  {selector: "node[source='code']", style: {"border-width": 2, "border-color": "#c5221f", "border-style": "dashed"}},
+  {selector: "edge", style: {width: 1.2, "line-color": "#bbb", "target-arrow-shape": "triangle", "target-arrow-color": "#bbb", "curve-style": "bezier", label: "data(rel)", "font-size": 7, color: "#888", "text-rotation": "autorotate"}},
+  {selector: "edge[rel='HAS_FIELD']", style: {label: "", width: 0.6}},
+  {selector: ".hl", style: {"border-width": 3, "border-color": "#000", "border-style": "solid"}}]});
+
+function showEndpoint(i) {
+  cy.elements().remove();
+  const e = D.endpoints[i];
+  if (!e) { $("det").innerHTML = "Nothing selected."; return; }
+  SEL = e.id;
+  document.querySelectorAll(".ep").forEach(x => x.classList.toggle("sel", +x.dataset.i === i));
+  cy.add(e.nodes.map(n => ({group: "nodes", data: n})));
+  cy.add(e.edges.map(x => ({group: "edges", data: x})));
+  cy.layout({name: "breadthfirst", roots: cy.getElementById(e.id), directed: false, circle: true, spacingFactor: 1.15, animate: false}).run();
+  cy.fit(cy.elements(), 25);
+  const src = s => s === "both" ? "code + spec" : s === "openapi" ? "spec only" : s === "code" ? "<b style='color:#c5221f'>code only: not in the spec</b>" : esc(s);
+  $("det").innerHTML = `<b>${esc(e.method)} ${esc(e.path)}</b><span class="pill">${esc(e.verdict)}</span>${e.deprecated ? '<span class="pill">deprecated</span>' : ""}
+    <p class="mut">operationId <code>${esc(e.operation_id)}</code><br>node <code>${esc(e.id)}</code></p>
+    ${e.summary || e.description ? `<h3>From the spec</h3><p><b>${esc(e.summary)}</b></p><p>${esc(e.description || "")}</p>` : ""}
+    <p class="mut">Spec: ${e.spec_file ? `<code>${esc(e.spec_file)}:${esc(e.spec_line)}</code>` : "not documented"}${e.tags.length ? " · tags " + esc(e.tags.join(", ")) : ""}</p>
+    <h3>Code</h3><p>${e.code_file ? `<code>${esc(e.code_file)}:${esc(e.code_line)}</code><br>handler: ${esc(e.handler || "—")}` : "<b style='color:#b06000'>no handler in the code</b>"}
+      ${e.success_status ? `<br>success status ${esc(e.success_status)}` : ""}</p>
+    <h3>Drift (${e.drift.length})</h3>${e.drift.length ? `<ul>${e.drift.map(d => `<li class="d-${esc(d.rule.replace("DRIFT-", ""))}">${esc(d.detail.replace(/^\S+ \S+: /, ""))} <span class="mut">${esc(d.rule)}</span></li>`).join("")}</ul>` : "<p class='mut'>None.</p>"}
+    <h3>Errors</h3><table><tr><th>status</th><th>where</th><th>description</th></tr>${e.errors.map(x => `<tr><td>${esc(x.status)}</td><td>${src(x.source)}</td><td>${esc(x.description)}</td></tr>`).join("") || "<tr><td colspan=3 class=mut>none</td></tr>"}</table>
+    <h3>Request fields (${e.request_fields.length})</h3><p>${e.request_fields.map(f => `<code>${esc(f)}</code>`).join(" ") || "—"}</p>
+    <h3>Response fields (${e.response_fields.length})</h3><p>${e.response_fields.map(f => `<code>${esc(f)}</code>`).join(" ") || "—"}</p>`;
+}
+cy.on("tap", "node", ev => { cy.elements().removeClass("hl"); ev.target.addClass("hl");
+  const d = ev.target.data();
+  $("det").insertAdjacentHTML("afterbegin", `<div style="background:#fff8e1;padding:6px;margin-bottom:8px"><b>${esc(d.label)}</b> <span class="pill">${esc(d.type)}</span><pre style="white-space:pre-wrap;font-size:11px">${esc(JSON.stringify(d, null, 2))}</pre></div>`); });
+
+async function syncThenRun() {
+  const repo = $("repo").value;
+  $("sync").disabled = true;
+  try {
+    msg("Syncing " + repo + " from the repository host …");
+    const job = await api(`/api/v1/repositories/${encodeURIComponent(repo)}/sync?async=true`, {method: "POST", headers: {"Content-Type": "application/json", "X-TIA-Actor": "ui"}, body: "{}"});
+    const id = job.job_id || job.id;
+    for (let n = 0; id && n < 240; n++) {
+      await new Promise(r => setTimeout(r, 2500));
+      const j = await api("/api/v1/jobs/" + encodeURIComponent(id));
+      msg(`Sync ${j.status || j.state} …`);
+      if (["succeeded", "failed", "dead", "done", "cancelled"].includes(j.status || j.state)) {
+        if ((j.status || j.state) !== "succeeded" && (j.status || j.state) !== "done") throw new Error("Sync " + (j.status || j.state) + ": " + (j.error || ""));
+        break;
+      }
+    }
+    await run(true);
+  } catch (e) { msg(e.message, true); }
+  $("sync").disabled = false;
+}
+
+$("run").onclick = () => run(true);
+$("sync").onclick = syncThenRun;
+$("repo").onchange = () => { $("spec").innerHTML = '<option value="">(the largest one)</option>'; PREV = null; run(); };
+$("spec").onchange = () => run();
+$("codeonly").onchange = () => run(true);
+$("filt").onchange = () => D && render(true);
+$("live").onchange = () => { clearInterval(timer); if ($("live").checked) timer = setInterval(() => run(true), 30000); };
+init();
+</script></body></html>

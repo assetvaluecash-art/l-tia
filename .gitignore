@@ -1,0 +1,23 @@
+# build and install output
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.pyc
+.venv*/
+
+# secrets and local environment: never committed
+.env
+.env.*
+.secrets/
+deploy/secrets/
+**/ado_pat
+**/ado_netrc
+**/github_pat
+**/ssh_password
+*.pem
+*.key
+
+# local data
+.tia-data/
+.DS_Store
