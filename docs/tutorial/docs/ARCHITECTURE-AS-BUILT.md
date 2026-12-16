@@ -1,6 +1,6 @@
 # TIA architecture as built
 
-The system as it is coded today: 184 Python modules (59,665 lines) in 10 layers, 43 PostgreSQL tables, three processes from one container image. Everything here is read from the code by `tools/gen_architecture.py`; the design written before the build (ARCHITECTURE.md v1.3, archived) is summarised in section 7 with where the build differs.
+The system as it is coded today: 184 Python modules (59,723 lines) in 10 layers, 43 PostgreSQL tables, three processes from one container image. Everything here is read from the code by `tools/gen_architecture.py`; the design written before the build (ARCHITECTURE.md v1.3, archived) is summarised in section 7 with where the build differs.
 
 **Status: Built.** The layer rule in section 2 is checked against the real imports on every test run (`tests/test_architecture_doc.py`), so this document cannot silently go out of date.
 
@@ -28,7 +28,7 @@ All three run the same image (`deploy/Dockerfile`, entry point `python -m`, non-
 | # | Layer | Modules | Lines | Responsible for |
 |---|---|---|---|---|
 | 1 | Entry points | 7 | 1,219 | The processes and commands that start everything: the API server, the queue worker, the command line and the schema migration. |
-| 2 | HTTP API, web UI and agent surfaces | 38 | 13,015 | Every way in: the REST API and web UI, sign-in, permissions on each request, the shareable report page, MCP for coding assistants, Ask TIA (questions in plain words, answered from the same views; `chat`) and the Knowledge Fabric adapter. Requests are authenticated, classified and bound to one tenant here, before any work starts. |
+| 2 | HTTP API, web UI and agent surfaces | 38 | 13,073 | Every way in: the REST API and web UI, sign-in, permissions on each request, the shareable report page, MCP for coding assistants, Ask TIA (questions in plain words, answered from the same views; `chat`) and the Knowledge Fabric adapter. Requests are authenticated, classified and bound to one tenant here, before any work starts. |
 | 3 | Orchestration, ingestion and jobs | 17 | 5,453 | Turns a request into work: resolves revisions, registers and syncs repositories, queues jobs and runs an analysis end to end, the same way for the UI, the API and a pull-request webhook. |
 | 4 | Source-control and change-management connectors | 21 | 5,496 | Talks to the outside on the platform's behalf: webhooks in, pull-request comments and check runs out, repository permissions mirrored from the host, ServiceNow change records, and the graph store on Neo4j (`graphdb`: versioned landscape, pull-request overlays, the named queries retrieval reads through) shared with Knowledge Fabric. Nothing below this layer calls a git host, ITSM or Neo4j. |
 | 5 | Impact engine and tester views | 30 | 9,730 | The deterministic core: diff the change, follow its whole impact through the graph (`reach`: one pass, whatever the repository's size; or within limits an organisation sets), attach evidence, score with the rule table, and turn the result into the report and the tester views (test scope, regression test selection, configuration checks, coverage, automation inventory, tester pack, graph questions, the agent plan of one change with its generated test ideas, run commands and CTRF results). |
@@ -124,7 +124,7 @@ Every way in: the REST API and web UI, sign-in, permissions on each request, the
 | [`retriever/render`](../../../tia/retriever/render.py) | 82 | tia.answer/1 as plain text, for the command line (tia ask) and logs: the summary, then each part in its shape. | none | `cli` |
 | [`retriever/sources`](../../../tia/retriever/sources.py) | 90 | What the retriever reads, bound to the current request (docs/plans/RETRIEVER-PLAN.md 7.5): the API builds a `Sources` whose callables are its own route functions, so the caller's permissions and repository narrowing apply to ... | `chat/client`, `retriever/ops` | `retriever` |
 | [`retriever/ops`](../../../tia/retriever/ops.py) | 179 | Where the retriever's graph and change rows come from (docs/plans/RETRIEVER-PLAN.md 6.5, 7.5). | `graphdb/overlay`, `graphdb/reads`, `retriever/changes`, `retriever/graphops` | `api`, `retriever/sources` |
-| [`retriever/llm`](../../../tia/retriever/llm.py) | 167 | Optional language-model assistance for the retriever (docs/plans/RETRIEVER-PLAN.md 7.7, phase 8, decision D5). | `retriever/catalogue` | `api`, `retriever/engine` |
+| [`retriever/llm`](../../../tia/retriever/llm.py) | 225 | Optional language-model summary for the retriever (docs/plans/RETRIEVER-PLAN.md 7.7, phase 8, decision D5). | `retriever/catalogue` | `api`, `retriever/engine` |
 | [`retriever/followup`](../../../tia/retriever/followup.py) | 71 | Follow-ups across turns of one conversation (docs/plans/RETRIEVER-PLAN.md 9.1, 13.1 "follow-ups"): a short question that only makes sense after the previous answer is rewritten into a whole question before it is read, and the ... | none | `api` |
 
 ### 3.3 Orchestration, ingestion and jobs
@@ -407,8 +407,11 @@ Outside the database there is one volume, `/var/lib/tia/repos`: a bare git clone
 | File | What it is |
 |---|---|
 | [`deploy/Dockerfile`](../../../deploy/Dockerfile) | the one image: Python, TIA and its parsers, non-root, health check |
+| [`deploy/Dockerfile.poc`](../../../deploy/Dockerfile.poc) | a rebuild of an existing tia:poc image without apt (only the Python wheel is refreshed), for a host that blocks deb.debian.org |
 | [`deploy/Dockerfile.scanner`](../../../deploy/Dockerfile.scanner) | see the file |
 | [`deploy/README.md`](../../../deploy/README.md) | how to deploy |
+| [`deploy/bootstrap_on_server.sh`](../../../deploy/bootstrap_on_server.sh) | see the file |
+| [`deploy/docker-compose.poc.yml`](../../../deploy/docker-compose.poc.yml) | see the file |
 | [`deploy/docker-compose.yml`](../../../deploy/docker-compose.yml) | one machine: PostgreSQL on an internal network, the migration, the API and a worker |
 | [`deploy/gen-secrets.sh`](../../../deploy/gen-secrets.sh) | see the file |
 | [`deploy/helm/tia/Chart.yaml`](../../../deploy/helm/tia/Chart.yaml) | the Helm chart |
@@ -419,8 +422,11 @@ Outside the database there is one volume, `/var/lib/tia/repos`: a bare git clone
 | [`deploy/helm/tia/values-dedicated.yaml`](../../../deploy/helm/tia/values-dedicated.yaml) | values for a dedicated single-tenant deployment |
 | [`deploy/helm/tia/values-region-eu.yaml`](../../../deploy/helm/tia/values-region-eu.yaml) | values for an EU data-residency region |
 | [`deploy/helm/tia/values.yaml`](../../../deploy/helm/tia/values.yaml) | default Helm values |
+| [`deploy/poc_purge_unregistered.sh`](../../../deploy/poc_purge_unregistered.sh) | see the file |
+| [`deploy/push_to_poc.sh`](../../../deploy/push_to_poc.sh) | see the file |
 | [`deploy/scanner-examples/azure-pipelines.yml`](../../../deploy/scanner-examples/azure-pipelines.yml) | see the file |
 | [`deploy/scanner-examples/github-actions.yml`](../../../deploy/scanner-examples/github-actions.yml) | see the file |
+| [`deploy/start_stack.sh`](../../../deploy/start_stack.sh) | see the file |
 | [`deploy/terraform/azure/README.md`](../../../deploy/terraform/azure/README.md) | how to apply the Azure Terraform |
 | [`deploy/terraform/azure/main.tf`](../../../deploy/terraform/azure/main.tf) | Azure resources (Terraform) |
 | [`deploy/terraform/azure/outputs.tf`](../../../deploy/terraform/azure/outputs.tf) | Terraform outputs |

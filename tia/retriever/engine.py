@@ -121,7 +121,7 @@ class Retriever:
             for p in read["parts"]:
                 if shape == INTENTS.get(p["intent"], {}).get("shape") or shape in INTENTS.get(p["intent"], {}).get("also", ()):
                     p["shape"] = shape
-        if self.assistant is not None and not intent:
+        if self.assistant is not None and getattr(self.assistant, "propose_on", False) and not intent:
             from .analyse import shape_of
             from .llm import apply_proposals
             apply_proposals(read, self.assistant, shape_of)
@@ -158,7 +158,7 @@ class Retriever:
                "follow_ups": self._follow_ups(parts), "freshness": self._freshness(), "conversation_id": conversation_id, "turn_id": turn_id,
                "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "took_ms": int((time.monotonic() - t0) * 1000)}
         if self.assistant is not None:
-            new = self.assistant.rephrase(summary)
+            new = self.assistant.rephrase(out)
             if new:
                 out.update(summary=new, summary_rules=summary)
             out["assisted"] = {"model": True, "used": sorted(set(self.assistant.used)), "summary_rephrased": bool(new),

@@ -461,15 +461,15 @@ one format, `tia.answer/1` (schema: `GET /api/v1/ask/schema`; intents: `GET /api
 * **Permissions.** Every read is one of TIA's routes for the caller, so repository visibility and report redaction apply; the routes need
   `read`. Conversations are kept in the same tables, with the same retention, as Ask TIA's.
 * **Always HTTP 200** for a question TIA could read: clients act on `status`. Rules by default; where the organisation allowed the
-  operator's language model (the same switch as Ask TIA), it may propose the intent of a part the rules could not read and rephrase the
-  combined summary, marked in `assisted` (`summary_rules` keeps TIA's own); it never supplies a row, a number or a name, never turns a
-  question into a change question when no change is named, and never drops a change the question names. A rephrasing is shown only if
-  it says exactly what TIA's summary says: the same meaning-carrying words in the same order (only articles, a few auxiliaries,
-  contractions and the punctuation between words may differ; every other word exactly as written, case included); one that adds, drops, swaps or changes a word is discarded and TIA's own summary
-  is shown. Before switching the model on for an organisation, measure it on the scored question set: run
+  operator's language model (the same switch as Ask TIA), the model only summarises TIA's answer, marked in `assisted`
+  (`summary_rules` keeps TIA's own summary, the parts keep theirs). The rules read every question and the named queries supply every
+  row: the model is never asked what a question means and never supplies a row. Its summary is shown only if it is a sentence, every number and
+  every name in it is in TIA's answer, it keeps TIA's counts, adds no "every", "all" or "only" TIA did not say, and says TIA found
+  nothing exactly when TIA found nothing; otherwise TIA's own summary is shown. Before
+  switching the model on for an organisation, measure it on the scored question set: run
   `tests/test_retriever_gold.py::test_phase8_the_organisations_model_is_measured_on_the_question_set` with the test-only settings
   TIA_TEST_LLM_URL and TIA_TEST_LLM_MODEL (and TIA_TEST_LLM_KEY) pointing at the gateway; `TIA_WRITE_BASELINE=1` writes the result to
-  `docs/RETRIEVER-MODEL.md`, whose gate says enable only if intent accuracy rises and the false-confident rate does not.
+  `docs/RETRIEVER-MODEL.md`, whose gate says enable only if no answer gets worse and every summary shown is grounded.
 * **Follow-ups across turns.** "same for X", "what about X", "and PR 11?", "its tests", "who owns those?" and "how many are there?" are
   read against the previous answer of the conversation; each part says how it was read. Parts that depend on no other part run side by side
   within `TIA_ASK_BUDGET_MS`.
