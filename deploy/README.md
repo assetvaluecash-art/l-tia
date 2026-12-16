@@ -10,6 +10,11 @@
   - the audit chain verified;
   - the migration re-run on the live system (the upgrade path: nothing to apply);
   - an encrypted tenant backup restored into a second database and verified (26 tables, no mismatch).
+- **Compose with Neo4j (2026-12-16):** the image built from the published code (l-tia commit 6ecbab2) and run with fresh secrets from
+  `gen-secrets.sh`: 36 schema versions applied; Neo4j 5.26 Community, API and worker ready; a tenant and an engineer service token
+  created with `tia.tenants`; a public GitHub repository registered through the API (graph written to Neo4j: 219 nodes, 130
+  relationships); the pull-request poller found its 14 open pull requests (the same 14 GitHub lists) and analysed each; 19 questions
+  and a follow-up through `POST /api/v1/ask` were all answered from Neo4j, every answer equal to the same test on Neo4j Aura.
 - **Helm chart:** installed on Kubernetes 1.36 (Docker Desktop, kubeadm, one node) on 2026-11-08:
   - the migration ran as the pre-install hook; 2 API and 2 worker replicas became ready;
   - a tenant was created from a pod;
@@ -18,7 +23,7 @@
   - an API pod and a worker pod were deleted: health checks kept answering and both pods were replaced.
   - Fixed by this run: the migration job ignored `extraEnv` and had no `imagePullPolicy`.
   - **Not verified:** a multi-node cluster, node failure, a ReadWriteMany workspace (the single node used ReadWriteOnce), an ingress, the network policy under a CNI that enforces it.
-- **Azure Terraform** (`deploy/terraform/azure`): **never validated or applied**.
+- **Azure Terraform** (`deploy/terraform/azure`): `terraform validate` passes (Terraform 1.9, 2026-12-16); **never applied** (needs an Azure subscription).
 
 The test suite (`tests/test_deploy.py`, kept with the development tree) also checks statically: valid YAML, every secret from a file, non-root, read-only file systems, dropped capabilities, health probes on
 the real endpoints, migration before the server, settings that exist in the code.
