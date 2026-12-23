@@ -28,6 +28,12 @@ from .contract import SCHEMA, answer_status
 
 log = logging.getLogger("tia.retriever")
 
+
+def _graph_store_error(e: Exception) -> bool:
+    """A failure of the graph store itself (the neo4j driver's errors, or TIA's Neo4jUnavailable), not of TIA's own code."""
+    mod = type(e).__module__ or ""
+    return mod == "neo4j" or mod.startswith("neo4j.") or type(e).__name__ == "Neo4jUnavailable"
+
 MAX_QUESTION = 1000
 PAGE = {"concise": 50, "full": 200}
 _REF = re.compile(r"\b(?:it|its|them|those|these|they|their|that one|this one)\b", re.I)
@@ -221,6 +227,16 @@ class Retriever:
                 return self._chat(p, prev_chat)
             return [self._base(p, status="error", summary=f"TIA has no way to answer {intent} questions yet.")]
         except Exception as e:                                       # noqa: BLE001 - one part fails alone (plan 7.4)
+            if _graph_store_error(e) and self.src.to_memory(f"{type(e).__name__}: {str(e)[:200]}"):
+                log.warning("graph store failed during an answer (intent=%s, %s): answering from the in-memory graph", intent,
+                            type(e).__name__)
+                try:
+                    from ..graphdb import POOL
+                    POOL.failed(e)                                   # the next requests start in memory until Neo4j answers again
+                except Exception:                                    # noqa: BLE001
+                    pass
+                self.go, self.chg = self.src.ops, self.src.changeops
+                return self._run(p, prev_rows, prev_chat)            # once: the store is memory now, so this cannot loop
             log.warning("retriever part failed: intent=%s error=%s: %s", intent, type(e).__name__, str(e)[:200],
                         exc_info=True)                               # the operator sees it; the question text is not logged
             return [self._base(p, status="error", summary="This part could not be answered because of an error inside TIA.",

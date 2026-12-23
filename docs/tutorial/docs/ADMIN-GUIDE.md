@@ -825,6 +825,7 @@ the cards TIA does not hold yet, and tries a call again when the network or TIA'
 | `TIA_GRAPH_BACKEND` | `neo4j` (default when `NEO4J_URI` is set), `shadow` or `postgres`: which store answers graph questions (section 18k) |
 | `TIA_GRAPH_FALLBACK` | `memory` (default): while Neo4j is unreachable or behind, graph answers come from the in-memory engine and say so; `closed`: they are refused with 503 (section 18k) |
 | `TIA_GRAPH_KEEP_VERSIONS` | landscape versions kept in Neo4j (section 18k); default 2 (current and previous) |
+| `TIA_NEO4J_CONNECT_TIMEOUT_S` | seconds to open a connection to Neo4j (default 5, 1 to 60): a restarting server fails fast and the answer comes from the in-memory engine; if Neo4j fails during an answer, the rest of that answer is read from memory and says so (section 18k) |
 | `TIA_CHANGE_REACH_MAX` | reached functions written into a pull request's overlay, nearest first (section 18k); default 5000 |
 | `TIA_CHANGE_RETENTION_DAYS` | days a merged or closed pull request stays in the graph store (section 18k); default 30 |
 | `TIA_PR_POLL` | `off` stops the pull-request poller (section 18k); on by default |

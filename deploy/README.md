@@ -31,6 +31,12 @@
   - **node failure:** a worker node holding an API and a worker pod was stopped while a client in the cluster asked every 5 s for
     11 minutes: 127 of 127 answers correct (from Neo4j); for about 45 s, until the node was marked NotReady, answers took ~5.5 s
     instead of ~0.5 s (the ingress retried the dead pod first); the replacement pods started after Kubernetes' default 5-minute eviction.
+  - **database restarts** (the same client, 5 minutes): Neo4j's pod and then PostgreSQL's were deleted and came back; 58 of 58 answers
+    correct, none failed: the answer Neo4j died under was read again from the in-memory graph, the next ones came from memory (~5.7 s
+    each: TIA tries to reconnect and gives up after 5 s) until Neo4j answered again; the PostgreSQL restart cost one answer 3 s.
+  - Fixed by this run: before, a Neo4j restart failed one answer and held the next for 30 s (the driver's default connect timeout), and
+    a PostgreSQL restart answered HTTP 500 (the pool handed out a closed connection). Now a part whose Neo4j read fails is read again
+    from memory, Neo4j connections time out after `TIA_NEO4J_CONNECT_TIMEOUT_S` (5 s), and pooled connections are checked before use.
   - Fixed by this run: the network policy blocked Neo4j's Bolt port (7687), so TIA could not reach its graph store under an enforcing CNI
     (now allowed when `graphStore.neo4jUri` is set: `networkPolicy.graphStorePort`, `networkPolicy.graphStoreCidr`).
   - **Not verified:** a managed cloud cluster (AKS/EKS/GKE) with a cloud load balancer and network storage for the ReadWriteMany

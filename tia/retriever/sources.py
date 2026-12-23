@@ -26,10 +26,12 @@ class Sources:
                  agent_plan: Callable[..., dict], spec_check: Callable[[str], dict], freshness: Callable[[], dict],
                  repositories: Callable[[], list], owners: Callable[[], dict], jobs: Optional[Callable[..., list]] = None,
                  ops=None, changeops=None, graph_store: Optional[dict] = None, changes_store=None, history=None,
-                 analyse_now: Optional[Callable[..., dict]] = None, pr_capable: Optional[Callable[[str], bool]] = None):
+                 analyse_now: Optional[Callable[..., dict]] = None, pr_capable: Optional[Callable[[str], bool]] = None,
+                 memory_landscape: Optional[Callable[[], tuple]] = None):
         """ops / changeops: where graph and change rows come from (tia.retriever.ops; default the in-memory graph and the reports).
         graph_store: {"store": "neo4j" | "memory", "seq", "graph_version", "fallback": reason} for the answers' freshness.
-        changes_store: tia.graphdb change reads (open changes, changes affecting, live state) when the graph store holds overlays."""
+        changes_store: tia.graphdb change reads (open changes, changes affecting, live state) when the graph store holds overlays.
+        memory_landscape: the in-memory landscape the answer switches to when the graph store fails during the answer (decision D4)."""
         from .ops import MemoryOps, ReportChanges
         self.ops = ops or MemoryOps()
         self.changeops = changeops or ReportChanges()
@@ -44,6 +46,23 @@ class Sources:
         self._card, self._plan, self._spec, self._fresh = endpoint_card, agent_plan, spec_check, freshness
         self._repos, self._owners, self._jobs = repositories, owners, jobs
         self._memo: dict = {}
+        self._memory_landscape = memory_landscape
+
+    def to_memory(self, reason: str) -> bool:
+        """The graph store failed during this answer: read the rest of it (and retry the failed part) from the in-memory graph and the
+        reports, and say so in its freshness, as when Neo4j is unavailable at the start (decision D4). False when there is nothing to
+        switch to (already in memory, or no in-memory landscape was given)."""
+        if self.graph_store.get("store") != "neo4j" or self._memory_landscape is None:
+            return False
+        from .ops import MemoryOps, ReportChanges
+        self.ops, self.changeops = MemoryOps(), ReportChanges()
+        self.changeops.graph = self.graph
+        self.changes_store = self.history = None
+        self._landscape = self._memory_landscape
+        self._memo.pop("landscape", None)
+        self.graph_store = {"store": "memory", "backend": self.graph_store.get("backend"),
+                            "fallback": f"graph store failed during the answer: {reason}"[:300]}
+        return True
 
     def _once(self, key, fn):
         if key not in self._memo:

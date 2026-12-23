@@ -2554,7 +2554,8 @@ def create_app(db: Database, tenant_id: str, workspace: str = ".tia-data/repos",
             spec_check=spec, freshness=lambda: freshness_now(header), repositories=lambda: chat_inventory(header)["repositories"],
             owners=owners, jobs=lambda repo, n: jobs.for_group(tid(), pr_event_group_key({"repo": repo, "pr": n})),
             ops=ops, changeops=changeops, graph_store=info, history=history, analyse_now=analyse_now if may_analyse else None,
-            pr_capable=lambda name: any(r.name == name and r.kind == "remote" for r in svc.list()))
+            pr_capable=lambda name: any(r.name == name and r.kind == "remote" for r in svc.list()),
+            memory_landscape=(lambda: tester_scope(None, header)) if neo else None)
         bot = chatmod.ChatRetriever(sources.chat, cache=chat_cache, settings=chatmod.Settings(vocabulary=store.effective_config().chat_vocabulary))
         wait = max(0, min(int(os.environ.get("TIA_ASK_WAIT_MS", "15000") or 0), 60000)) / 1000
         budget = max(1000, min(int(os.environ.get("TIA_ASK_BUDGET_MS", "30000") or 30000), 300000)) / 1000

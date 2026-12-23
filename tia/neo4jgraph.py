@@ -72,6 +72,15 @@ def config_from_env(env=None) -> Optional[dict]:
             "database": (env.get("NEO4J_DATABASE") or "").strip() or None}
 
 
+def connect_timeout_s(env=None) -> float:
+    """Seconds to open a connection to Neo4j (TIA_NEO4J_CONNECT_TIMEOUT_S, default 5, 1 to 60)."""
+    env = os.environ if env is None else env
+    try:
+        return max(1.0, min(float(env.get("TIA_NEO4J_CONNECT_TIMEOUT_S") or 5), 60.0))
+    except ValueError:
+        return 5.0
+
+
 def connect(cfg: dict):
     """A verified neo4j driver. Raises Neo4jUnavailable with the reason."""
     try:
@@ -80,10 +89,13 @@ def connect(cfg: dict):
     except ImportError:
         raise Neo4jUnavailable("the neo4j driver is not installed: pip install 'tia[neo4j]'")
     airgap.guard(cfg["uri"], "Neo4j")
+    # a server that is restarting must not hold a request for the driver's default 30 s: fail fast, answer from memory (decision D4)
+    t = connect_timeout_s()
+    opts = {"connection_timeout": t, "connection_acquisition_timeout": max(t, 10.0)}
     try:                                                       # the server's notices (unknown property keys, ...) are not for TIA's logs
-        drv = GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"]), notifications_min_severity="OFF")
+        drv = GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"]), notifications_min_severity="OFF", **opts)
     except TypeError:                                          # drivers older than 5.7 have no such option
-        drv = GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"]))
+        drv = GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"]), **opts)
     try:
         drv.verify_connectivity()
     except (ServiceUnavailable, AuthError, OSError) as e:

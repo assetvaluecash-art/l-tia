@@ -32,7 +32,8 @@ class Database:
     """Runtime access as the non-privileged application role."""
 
     def __init__(self, app_dsn: str, max_size: int = 10):
-        self.pool = ConnectionPool(app_dsn, min_size=1, max_size=max_size, open=True, timeout=30)
+        # check: a pooled connection the server closed (a restart, a failover) is replaced before use instead of failing the request
+        self.pool = ConnectionPool(app_dsn, min_size=1, max_size=max_size, open=True, timeout=30, check=ConnectionPool.check_connection)
 
     @contextmanager
     def tx(self, tenant_id):
