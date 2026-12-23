@@ -22,7 +22,19 @@
   - through the service: `/readyz` ready, an authenticated upload of 6 repositories and an analysis (5 findings), audit chain verified;
   - an API pod and a worker pod were deleted: health checks kept answering and both pods were replaced.
   - Fixed by this run: the migration job ignored `extraEnv` and had no `imagePullPolicy`.
-  - **Not verified:** a multi-node cluster, node failure, a ReadWriteMany workspace (the single node used ReadWriteOnce), an ingress, the network policy under a CNI that enforces it.
+- **Helm chart, multi-node (2026-12-16 to 12-23):** installed on a 4-node kind cluster (Kubernetes 1.36.1: 1 control plane, 3 workers;
+  kindnet, which enforces network policies), with Neo4j 5.26 and PostgreSQL 16 in the cluster and ingress-nginx in front:
+  - 2 API and 4 worker replicas spread over the 3 workers; `helm upgrade` (revision 2) re-ran the migration hook; jobs ran on all 3 nodes;
+  - a ReadWriteMany workspace shared by every node (a file written by an API pod on one node was read by a worker pod on another);
+  - through the ingress over TLS: `/readyz` ready (4 workers seen), a public GitHub repository registered, its 14 open pull requests
+    polled and analysed, 19 questions and a follow-up answered from Neo4j, every answer equal to the same test on Neo4j Aura;
+  - **node failure:** a worker node holding an API and a worker pod was stopped while a client in the cluster asked every 5 s for
+    11 minutes: 127 of 127 answers correct (from Neo4j); for about 45 s, until the node was marked NotReady, answers took ~5.5 s
+    instead of ~0.5 s (the ingress retried the dead pod first); the replacement pods started after Kubernetes' default 5-minute eviction.
+  - Fixed by this run: the network policy blocked Neo4j's Bolt port (7687), so TIA could not reach its graph store under an enforcing CNI
+    (now allowed when `graphStore.neo4jUri` is set: `networkPolicy.graphStorePort`, `networkPolicy.graphStoreCidr`).
+  - **Not verified:** a managed cloud cluster (AKS/EKS/GKE) with a cloud load balancer and network storage for the ReadWriteMany
+    workspace (the test shared one host folder between the kind nodes), and PostgreSQL/Neo4j failover (both ran as single pods).
 - **Azure Terraform** (`deploy/terraform/azure`): `terraform validate` passes (Terraform 1.9, 2026-12-16); **never applied** (needs an Azure subscription).
 
 The test suite (`tests/test_deploy.py`, kept with the development tree) also checks statically: valid YAML, every secret from a file, non-root, read-only file systems, dropped capabilities, health probes on
