@@ -44,6 +44,8 @@ ingress:
 networkPolicy:
   enabled: true
   databaseCidr: 10.0.0.0/8                   # where PostgreSQL lives
+  graphStorePort: 7687                       # Neo4j Bolt (Aura and self-hosted); allowed only when graphStore.neo4jUri is set
+  graphStoreCidr: ""                         # where Neo4j lives; empty: any address (Aura has no fixed address range)
 
 podDisruptionBudget:
   minAvailable: 1

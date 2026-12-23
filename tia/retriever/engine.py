@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -24,6 +25,8 @@ from . import graphops as go
 from .analyse import MAX_PARTS, analyse, names_in
 from .catalogue import CHAT_INTENT, INTENTS, SEVERAL_CHANGES
 from .contract import SCHEMA, answer_status
+
+log = logging.getLogger("tia.retriever")
 
 MAX_QUESTION = 1000
 PAGE = {"concise": 50, "full": 200}
@@ -218,6 +221,8 @@ class Retriever:
                 return self._chat(p, prev_chat)
             return [self._base(p, status="error", summary=f"TIA has no way to answer {intent} questions yet.")]
         except Exception as e:                                       # noqa: BLE001 - one part fails alone (plan 7.4)
+            log.warning("retriever part failed: intent=%s error=%s: %s", intent, type(e).__name__, str(e)[:200],
+                        exc_info=True)                               # the operator sees it; the question text is not logged
             return [self._base(p, status="error", summary="This part could not be answered because of an error inside TIA.",
                                limits=[f"error: {type(e).__name__}: {str(e)[:200]}"])]
 

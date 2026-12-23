@@ -81,5 +81,11 @@ spec:
   egress:
     - to: [{ipBlock: {cidr: {{ .Values.networkPolicy.databaseCidr }}}}]
       ports: [{port: 5432}]
+    {{- if .Values.graphStore.neo4jUri }}
+    - ports: [{port: {{ .Values.networkPolicy.graphStorePort }}}]                 # the graph store (Neo4j Bolt): Aura or self-hosted
+      {{- with .Values.networkPolicy.graphStoreCidr }}
+      to: [{ipBlock: {cidr: {{ . }}}}]
+      {{- end }}
+    {{- end }}
     - ports: [{port: 443}, {port: 53, protocol: UDP}, {port: 53, protocol: TCP}]    # git hosts, identity providers, Vault; DNS
 {{- end }}
